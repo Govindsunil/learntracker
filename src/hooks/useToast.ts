@@ -16,7 +16,7 @@ export function useToast() {
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 3000);
+    }, type === 'info' ? 8000 : 3000);
   }, []);
 
   return { toasts, show };

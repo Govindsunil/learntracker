@@ -6377,7 +6377,7 @@ function LearningApp({ user, onLogout }: { user: AuthUser; onLogout: () => Promi
           />
         );
       case "schedule":
-        return <SchedulePage subjects={allSubjects} />;
+        return <SchedulePage subjects={allSubjects} showToast={showToast} />;
       case "mastery":
         return <MasteryPage savedSubjects={allSubjects} />;
       case "focus":

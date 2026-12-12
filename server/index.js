@@ -23,8 +23,6 @@ const initialOwnerEmail = process.env.INITIAL_OWNER_EMAIL?.trim().toLowerCase();
 const initialOwnerSetupToken = process.env.INITIAL_OWNER_SETUP_TOKEN;
 const sessionDurationMs = 7 * 24 * 60 * 60 * 1000;
 const passwordResetDurationMs = 60 * 60 * 1000;
-const aiTutorRateWindowMs = 60 * 1000;
-const aiTutorRequestsPerWindow = 10;
 const scrypt = promisify(scryptCallback);
 const authAttempts = new Map();
 let database;
@@ -343,38 +341,6 @@ async function createUserSession(user) {
   return token;
 }
 
-async function consumeAiTutorQuota(userId) {
-  const now = Date.now();
-  const window = Math.floor(now / aiTutorRateWindowMs);
-  const windowEndsAt = (window + 1) * aiTutorRateWindowMs;
-  const id = `${userId}:${window}`;
-  const rateLimits = database.collection('ai_tutor_rate_limits');
-  const update = {
-    $inc: { count: 1 },
-    $setOnInsert: { expires_at: new Date(windowEndsAt + aiTutorRateWindowMs) },
-  };
-  let counter;
-  try {
-    counter = await rateLimits.findOneAndUpdate(
-      { _id: id },
-      update,
-      { upsert: true, returnDocument: 'after' },
-    );
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-    counter = await rateLimits.findOneAndUpdate(
-      { _id: id },
-      { $inc: { count: 1 } },
-      { returnDocument: 'after' },
-    );
-  }
-  if (!counter) throw new Error('Failed to record AI tutor rate limit');
-  return {
-    allowed: counter.count <= aiTutorRequestsPerWindow,
-    retryAfterSeconds: Math.max(1, Math.ceil((windowEndsAt - now) / 1000)),
-  };
-}
-
 async function hashPassword(password) {
   const salt = randomBytes(16);
   const hash = await scrypt(password, salt, 64);
@@ -577,6 +543,7 @@ app.post('/api/auth/login', limitAuthAttempts, async (req, res) => {
     }
 
     if (user.is_initial_owner) await assignLegacyDataToInitialOwner(user);
+    await database.collection('auth_sessions').deleteMany({ user_id: user.id });
     const token = await createUserSession(user);
     res.json({ user: publicUser(user), token });
   } catch (error) {
@@ -756,12 +723,6 @@ async function handleAiTutor(req, res) {
     const geminiKey = process.env.GEMINI_API_KEY;
     if (!geminiKey) return res.status(503).json({ error: 'AI service is not configured. Set GEMINI_API_KEY on the server.' });
 
-    const quota = await consumeAiTutorQuota(req.user.id);
-    if (!quota.allowed) {
-      res.setHeader('Retry-After', String(quota.retryAfterSeconds));
-      return res.status(429).json({ error: 'AI tutor limit reached. Wait a minute before sending another request.' });
-    }
-
     let notes = [];
     const entries = database.collection('learning_entries');
     if (Array.isArray(contextEntryIds) && contextEntryIds.length) {
@@ -777,6 +738,8 @@ async function handleAiTutor(req, res) {
         filter.topic = { $regex: escapeRegex(contextTopic.slice(0, 100)), $options: 'i' };
       }
       notes = await entries.find(filter).sort({ date: -1 }).limit(8).toArray();
+    } else {
+      notes = await entries.find({ user_id: req.user.id }).sort({ date: -1 }).limit(8).toArray();
     }
 
     const noteContext = notes.length
@@ -789,8 +752,10 @@ async function handleAiTutor(req, res) {
 Guidelines:
 - Be encouraging, clear, and concise. Use simple language unless the student asks for depth.
 - When the student asks about a specific topic or subject, use the provided note context to ground your answer. Quote or reference their notes when relevant.
+- When no subject is selected, use recent notes only when relevant to the request; prioritize the student's own notes for requests to quiz or summarize them.
 - If the student asks a question unrelated to their notes, still help them — you are a general study tutor too.
 - When explaining concepts, use analogies, examples, and step-by-step breakdowns.
+- For quiz requests, ask one question at a time and wait for the student's answer unless they ask for a full quiz. Give brief, constructive feedback before asking the next question.
 - If the student seems confused, ask a clarifying question before diving deep.
 - Suggest study techniques (active recall, spaced repetition, Feynman technique) when appropriate.
 - Format responses with short paragraphs and bullet points for readability. Use markdown sparingly.

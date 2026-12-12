@@ -16,13 +16,13 @@ Each account receives its own default achievement records when it is created; ex
 
 ## Data and access
 
-The app uses one MongoDB database and assigns each record to its signed-in user. Passwords are hashed on the server. After login, the session token is held only in JavaScript memory and sent in the `Authorization` header; it is not saved in cookies, local storage, or session storage. Reloading or closing the page signs you out. MongoDB credentials remain server-side.
+The app uses one MongoDB database and assigns each record to its signed-in user. Passwords are hashed on the server. After login, the session token is held only in JavaScript memory and sent in the `Authorization` header; it is not saved in cookies, local storage, or session storage. Reloading or closing the page signs you out. A successful login invalidates previous sessions for that account, including on other devices. MongoDB credentials remain server-side.
 
 Set `INITIAL_OWNER_EMAIL` to your email address and configure a private `INITIAL_OWNER_SETUP_TOKEN` (for example, generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`). This one-time setup creates the only account and assigns existing unowned records to it. Once the account exists, registration is disabled and the app only offers login. Keep the setup token private and remove it from the server environment after initial setup.
 
 Password recovery sends a one-time link using the configured SMTP server. Reset tokens are stored as hashes, expire after one hour, are rate-limited per account and IP, and invalidate existing sessions when used. Email delivery failures are logged by the server; the public response does not reveal whether an email is registered. Configure SMTP credentials only in the server environment.
 
-The AI tutor is limited to 10 requests per account per minute, with counters stored in MongoDB. Login and password-reset throttling by IP is process-local; add edge-level rate limiting if the app is reachable from the internet.
+Login and password-reset throttling by IP is process-local; add edge-level rate limiting if the app is reachable from the internet.
 
 Before hosting publicly:
 
